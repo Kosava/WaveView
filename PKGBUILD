@@ -6,11 +6,11 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/Kosava/WaveView"
 license=('MIT')
 depends=('ttf-font' 'gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libxcb' 'libglvnd')
-makedepends=('rust' 'cargo' 'pkgconf')
+makedepends=('rust' 'pkgconf')
 optdepends=('xdg-desktop-portal: dijalozi za otvaranje/čuvanje fajlova'
             'xdg-desktop-portal-gtk: portal backend za dijaloge'
             'mesa: OpenGL renderer')
-options=('!lto')
+options=('!lto' '!debug')
 install="${pkgname}.install"
 
 source=()
@@ -38,13 +38,11 @@ prepare() {
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"
-    export CARGO_HOME="$srcdir/cargo-home"
     cargo build --release --locked
 }
 
 check() {
     cd "$srcdir/$pkgname-$pkgver"
-    export CARGO_HOME="$srcdir/cargo-home"
     cargo test --release --locked
 }
 

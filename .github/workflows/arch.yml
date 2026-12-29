@@ -1,0 +1,30 @@
+name: Arch package
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git rust ttf-dejavu fontconfig freetype2 libxkbcommon wayland libxcb libglvnd desktop-file-utils
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: |
+          desktop-file-validate waveview.desktop
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- env HOME=/home/builder makepkg --clean --noconfirm
+          pacman -U --noconfirm waveview-[0-9]*.pkg.tar.zst
+          waveview --version
+          sha256sum waveview-[0-9]*.pkg.tar.zst > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waveview-arch-x86_64
+          path: |
+            waveview-[0-9]*.pkg.tar.zst
+            SHA256SUMS
+          if-no-files-found: error
