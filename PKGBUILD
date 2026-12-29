@@ -1,11 +1,11 @@
 pkgname=waveview
 pkgver=0.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Brz pregledač slika sa snimanjem ekrana (Rust + Slint, Wayland i X11)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Kosava/WaveView"
 license=('MIT')
-depends=('ttf-font' 'gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libxcb' 'libglvnd')
+depends=('ttf-font' 'libgcc' 'zenity' 'glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libxcb' 'libglvnd')
 makedepends=('rust' 'pkgconf')
 optdepends=('xdg-desktop-portal: dijalozi za otvaranje/čuvanje fajlova'
             'xdg-desktop-portal-gtk: portal backend za dijaloge'

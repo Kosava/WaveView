@@ -108,9 +108,15 @@ struct Current {
     frame_idx: usize,
     format: String,
     file_size: u64,
-    modified: bool,
+    saved: std::sync::Weak<RgbaImage>,
     /// Prethodna stanja slike za Ctrl+Z (rotacija, crop, anotacije).
     history: Vec<Arc<RgbaImage>>,
+}
+
+impl Current {
+    fn modified(&self) -> bool {
+        self.saved.as_ptr() != Arc::as_ptr(&self.image)
+    }
 }
 
 #[derive(Default)]
@@ -201,6 +207,9 @@ impl Ctx {
     // ---------------- otvaranje ----------------
 
     fn open_path(self: &Rc<Self>, file: &Path) {
+        if !self.confirm_leave() {
+            return;
+        }
         let dir = file.parent().filter(|p| !p.as_os_str().is_empty());
         let dir = dir.unwrap_or_else(|| Path::new("."));
         let mut images = loader::collect_images_from_dir(dir);
@@ -296,6 +305,9 @@ impl Ctx {
 
     fn show_index(self: &Rc<Self>, idx: usize) {
         let old = self.state.borrow().index;
+        if idx >= self.state.borrow().len() || !self.confirm_leave() {
+            return;
+        }
         if self.state.borrow_mut().goto(idx).is_none() {
             return;
         }
@@ -328,7 +340,9 @@ impl Ctx {
         match cached {
             Some(d) => self.apply_decoded(Some(path), d),
             None => {
-                // Dok se učitava, odmah prikaži ime nove slike.
+                // Ne dozvoli izmene stare slike dok se čeka nova.
+                self.clear_view();
+                win.set_index_text(format!("{} / {}", idx + 1, n).into());
                 win.set_file_name(file_name_of(&path).into());
                 let _ = self.req_tx.send(Request::Load {
                     path,
@@ -364,7 +378,7 @@ impl Ctx {
             frame_idx: 0,
             format: d.format.clone(),
             file_size: d.file_size,
-            modified: false,
+            saved: if path.is_some() { Arc::downgrade(&d.image) } else { Default::default() },
             history: Vec::new(),
         });
         self.reset_tool(true);
@@ -458,9 +472,9 @@ impl Ctx {
         let Some(c) = cur.as_ref() else { return };
         let name = match &c.path {
             Some(p) => file_name_of(p),
-            None => "Snimak ekrana (nesačuvan)".to_string(),
+            None => "Snimak ekrana".to_string(),
         };
-        let star = if c.modified { " *" } else { "" };
+        let star = if c.modified() { " *" } else { "" };
         win.set_file_name(format!("{name}{star}").into());
         let size = if c.file_size > 0 {
             format!("  •  {}", human_size(c.file_size))
@@ -523,7 +537,6 @@ impl Ctx {
             if c.history.len() > 20 {
                 c.history.remove(0);
             }
-            c.modified = true;
         }
         if reset_view {
             if let Some(w) = self.win() {
@@ -568,7 +581,6 @@ impl Ctx {
             match c.history.pop() {
                 Some(prev) => {
                     c.image = prev;
-                    c.modified = !c.history.is_empty();
                     true
                 }
                 None => false,
@@ -762,10 +774,36 @@ impl Ctx {
         }
     }
 
-    fn save_as(self: &Rc<Self>) {
+    fn confirm_leave(self: &Rc<Self>) -> bool {
+        if !self.cur.borrow().as_ref().is_some_and(Current::modified) {
+            return true;
+        }
+        self.slide_timer.stop();
+        if let Some(w) = self.win() {
+            w.set_slideshow(false);
+        }
+        let answer = std::process::Command::new("zenity")
+            .args([
+                "--question", "--title=WaveView", "--default-cancel",
+                "--text=Sačuvati izmene pre nastavka?",
+                "--ok-label=Sačuvaj kao…", "--cancel-label=Odustani",
+                "--extra-button=Odbaci izmene",
+            ])
+            .output();
+        match answer {
+            Ok(out) if String::from_utf8_lossy(&out.stdout).trim() == "Odbaci izmene" => true,
+            Ok(out) => out.status.success() && self.save_as(),
+            Err(_) => {
+                self.toast("Zenity nije dostupan. Sačuvaj izmene sa Ctrl+S.");
+                false
+            }
+        }
+    }
+
+    fn save_as(self: &Rc<Self>) -> bool {
         let (image, suggested, dir) = {
             let cur = self.cur.borrow();
-            let Some(c) = cur.as_ref() else { return };
+            let Some(c) = cur.as_ref() else { return false };
             let (name, dir) = match &c.path {
                 Some(p) => (file_name_of(p), p.parent().map(|d| d.to_path_buf())),
                 None => (screenshot::default_file_name(), dirs::picture_dir()),
@@ -782,16 +820,21 @@ impl Ctx {
         if let Some(d) = dir {
             dlg = dlg.set_directory(d);
         }
-        let Some(path) = dlg.save_file() else { return };
+        let Some(path) = dlg.save_file() else { return false };
         match ops::save_image(&image, &path) {
             Ok(()) => {
                 if let Some(c) = self.cur.borrow_mut().as_mut() {
-                    c.modified = false;
+                    c.saved = Arc::downgrade(&c.image);
                 }
+                self.cache.borrow_mut().remove(&path);
                 self.refresh_status();
                 self.toast(&format!("Sačuvano: {}", file_name_of(&path)));
+                true
             }
-            Err(e) => self.toast(&format!("{e:#}")),
+            Err(e) => {
+                self.toast(&format!("{e:#}"));
+                false
+            }
         }
     }
 
@@ -824,6 +867,10 @@ impl Ctx {
             Some(p) => p,
             None => return,
         };
+        if self.cur.borrow().as_ref().is_some_and(Current::modified) {
+            self.toast("Pre brisanja sačuvaj izmene ili ih poništi.");
+            return;
+        }
         if let Err(e) = trash::delete(&path) {
             self.toast(&format!("Brisanje nije uspelo: {e}"));
             return;
@@ -916,6 +963,9 @@ impl Ctx {
 
     /// mode: 0 = ceo ekran, 1 = oblast, 2 = aktivni prozor
     fn begin_capture(self: &Rc<Self>, mode: i32, delay_secs: i32, cursor: bool) {
+        if !self.confirm_leave() {
+            return;
+        }
         self.pending_region.set(mode == 1);
         if self.main_visible.get() {
             if let Some(w) = self.win() {
@@ -989,6 +1039,8 @@ impl Ctx {
             file_size: 0,
             format: "snimak".into(),
         });
+        self.state.borrow_mut().load_images(Vec::new(), 0);
+        self.rebuild_thumbs();
         self.apply_decoded(None, d);
         if let Some(win) = self.win() {
             win.set_index_text("".into());
@@ -1062,6 +1114,9 @@ impl Ctx {
     }
 
     fn quit(self: &Rc<Self>) {
+        if !self.confirm_leave() {
+            return;
+        }
         self.save_settings();
         let _ = slint::quit_event_loop();
     }
@@ -1331,7 +1386,7 @@ fn main() -> Result<()> {
     on!(on_flip_v, |c| c.transform(ops::flip_v, false));
     on!(on_toggle_slideshow, |c| c.toggle_slideshow());
     on!(on_take_screenshot, |c| c.open_screenshot_dialog());
-    on!(on_save_as, |c| c.save_as());
+    on!(on_save_as, |c| { c.save_as(); });
     on!(on_copy_image, |c| c.copy_image());
     on!(on_delete_image, |c| c.delete_current());
     on!(on_rename_begin, |c| c.rename_begin());
@@ -1353,9 +1408,8 @@ fn main() -> Result<()> {
     {
         let ctx = ctx.clone();
         win.window().on_close_requested(move || {
-            ctx.save_settings();
-            let _ = slint::quit_event_loop();
-            slint::CloseRequestResponse::HideWindow
+            ctx.quit();
+            slint::CloseRequestResponse::KeepWindowShown
         });
     }
 
@@ -1427,4 +1481,37 @@ fn main() -> Result<()> {
     slint::run_event_loop_until_quit()?;
     ctx.save_settings();
     Ok(())
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn undo_tracks_saved_image_even_when_history_is_truncated() {
+        let mut c = Current {
+            path: None,
+            image: Arc::new(RgbaImage::new(1, 1)),
+            frames: Vec::new(),
+            frame_idx: 0,
+            format: String::new(),
+            file_size: 0,
+            saved: Default::default(),
+            history: Vec::new(),
+        };
+        assert!(c.modified());
+        c.saved = Arc::downgrade(&c.image);
+        assert!(!c.modified());
+        for _ in 0..21 {
+            c.history.push(std::mem::replace(&mut c.image, Arc::new(RgbaImage::new(1, 1))));
+        }
+        c.history.remove(0);
+        c.saved = Arc::downgrade(&c.image);
+        c.image = c.history.pop().unwrap();
+        assert!(c.modified());
+        while let Some(prev) = c.history.pop() {
+            c.image = prev;
+        }
+        assert!(c.modified());
+    }
 }

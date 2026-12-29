@@ -12,7 +12,7 @@ Najviše smisla ima razvijati WaveView za korisnike koji često objašnjavaju ne
 
 ## P0 — pre prvog preporučenog izdanja
 
-- [ ] Zaštititi izmene pri listanju, otvaranju drugog fajla i izlasku. Ponuditi čuvanje, odbacivanje i odustajanje. Posle greške pri upisu zadržati sliku i istoriju.
+- [ ] Ručno proveriti zaštitu izmena pri listanju, otvaranju drugog fajla i izlasku. Ponuditi čuvanje, odbacivanje i odustajanje. Posle greške pri upisu zadržati sliku i istoriju.
 - [ ] Testirati čuvanje kopije pa poništavanje izmene. Zvezdica mora da prati razliku u odnosu na sačuvanu verziju čak i posle 21 izmene.
 - [ ] U CI pokrenuti `cargo test --locked` i `cargo build --release --locked` na Linuxu. Proveriti i `waveview --version` iz paketa napravljenog sa `makepkg`.
 - [ ] Proveriti ceo ekran i oblast na X11 i labwc-u, aktivni prozor na X11, dva monitora i različita skaliranja. Uporediti dimenzije PNG-a sa izborom i proveriti sadržaj klipborda.

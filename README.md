@@ -6,7 +6,7 @@ Za prijavu greške pokreni `waveview --screenshot-region`, izaberi oblast, dodaj
 
 **Razvojna verzija 0.2.0** · [Plan razvoja i poređenje](TODO.md) · [Izgradnja](#izgradnja) · [Prečice](#prečice)
 
-> Sačuvaj izmene sa `Ctrl+S` pre prelaska na drugu sliku ili zatvaranja prozora. Zvezdica u naslovu označava izmene, a program može da ih odbaci bez pitanja.
+> Zvezdica označava nesačuvane izmene. Pri listanju, otvaranju, novom snimku i izlasku WaveView nudi čuvanje, odbacivanje ili odustajanje. Za ovaj dijalog potreban je `zenity`. Pre brisanja sačuvaj ili poništi izmene.
 
 ## Funkcije
 
