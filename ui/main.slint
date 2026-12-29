@@ -1,0 +1,894 @@
+import { Button, LineEdit, ListView } from "std-widgets.slint";
+import { ToolButton, Sep, MenuEntry, MenuSep, ThumbStrip, ThumbList, Theme, ThumbItem, ExifRow } from "components.slint";
+
+export { ThumbItem, ExifRow } from "components.slint";
+export { ScreenshotDialog, RegionWindow } from "dialogs.slint";
+
+export component ImageViewerWindow inherits Window {
+    title: root.window-title;
+    preferred-width: 1100px;
+    preferred-height: 760px;
+    min-width: 520px;
+    min-height: 340px;
+    background: Theme.bar-dark;
+    forward-focus: key-handler;
+
+    // ---- stanje koje postavlja Rust ----
+    in property <string> window-title: "WaveView";
+    in property <image> current-image;
+    in property <bool> has-image: root.current-image.width > 0;
+    in property <string> file-name;
+    in property <string> file-meta;
+    in property <string> index-text;
+    in property <string> pixel-text;
+    in property <color> pixel-color: transparent;
+    in property <string> toast;
+    in property <string> channel-name;
+    in property <int> current-index: 0;
+    in property <bool> animated: false;
+    in property <[ThumbItem]> thumbs;
+    in property <[ExifRow]> exif;
+    in property <[string]> recent;
+
+    // ---- stanje prikaza (dvosmerno) ----
+    in-out property <float> zoom: 1.0;
+    in-out property <bool> fit-mode: true;
+    in-out property <length> pan-x: 0px;
+    in-out property <length> pan-y: 0px;
+    in-out property <int> thumbs-pos: 1; // 0 isključene, 1 dole, 2 levo
+    in-out property <bool> show-info: false;
+    in-out property <bool> zen: false;
+    in-out property <bool> slideshow: false;
+    in-out property <int> bg-mode: 0;
+    in-out property <int> channel: 0;
+    // alati: 0 nema, 1 crop, 2 pravougaonik, 3 elipsa, 4 strelica, 5 olovka
+    in-out property <int> tool: 0;
+    in-out property <int> ann-color-index: 0;
+    in-out property <int> ann-width: 3;
+    in property <float> ann-scale: 1.0;
+    in property <string> preview-path;
+    in property <bool> can-undo: false;
+    in-out property <bool> text-edit-visible: false;
+    in-out property <string> text-edit-value;
+    property <length> text-edit-x;
+    property <length> text-edit-y;
+    property <float> text-edit-ix;
+    property <float> text-edit-iy;
+    in-out property <bool> rename-visible: false;
+    in-out property <string> rename-text;
+
+    // ---- povratni pozivi ka Rust-u ----
+    callback open-file();
+    callback open-recent(int);
+    callback next-image();
+    callback previous-image();
+    callback first-image();
+    callback last-image();
+    callback goto-image(int);
+    callback rotate-left();
+    callback rotate-right();
+    callback flip-h();
+    callback flip-v();
+    callback toggle-slideshow();
+    callback take-screenshot();
+    callback save-as();
+    callback copy-image();
+    callback delete-image();
+    callback rename-begin();
+    callback rename-commit(string);
+    callback set-channel(int);
+    callback hover-pixel(float, float);
+    callback quit();
+    callback tool-event(int, float, float);
+    callback tool-changed();
+    callback apply-crop();
+    callback undo();
+    callback text-commit(string, float, float);
+
+    // ---- izvedene vrednosti ----
+    property <string> hint;
+    property <length> img-w: root.current-image.width * 1px;
+    property <length> img-h: root.current-image.height * 1px;
+    property <float> fit-zoom: root.img-w > 0px && canvas.width > 0px && canvas.height > 0px ? Math.min(canvas.width / root.img-w, canvas.height / root.img-h) : 1.0;
+    property <float> eff-zoom: root.fit-mode ? Math.min(root.fit-zoom, 1.0) : root.zoom;
+    property <[color]> palette: [#ff3b30, #ffcc00, #34c759, #0a84ff, #ffffff, #000000];
+    property <color> preview-color: root.tool == 1 ? #ffffff : root.palette[root.ann-color-index];
+
+    pure function img-x(mx: length) -> float {
+        return ((mx - canvas.width / 2 - (root.fit-mode ? 0px : root.pan-x)) / root.eff-zoom + root.img-w / 2) / 1px;
+    }
+    pure function img-y(my: length) -> float {
+        return ((my - canvas.height / 2 - (root.fit-mode ? 0px : root.pan-y)) / root.eff-zoom + root.img-h / 2) / 1px;
+    }
+    function select-tool(t: int) {
+        root.tool = root.tool == t ? 0 : t;
+        root.text-edit-visible = false;
+        root.text-edit-value = "";
+        root.tool-changed();
+    }
+    property <color> canvas-bg: root.bg-mode == 0 ? #16171a : (root.bg-mode == 1 ? #808080 : #f2f2f2);
+
+    function set-zoom(nz: float, mx: length, my: length) {
+        root.pan-x = (mx - canvas.width / 2) - ((mx - canvas.width / 2) - root.pan-x) * nz / root.eff-zoom;
+        root.pan-y = (my - canvas.height / 2) - ((my - canvas.height / 2) - root.pan-y) * nz / root.eff-zoom;
+        root.zoom = nz;
+        root.fit-mode = false;
+    }
+    function zoom-by(factor: float, mx: length, my: length) {
+        root.set-zoom(Math.clamp(root.eff-zoom * factor, 0.02, 64.0), mx, my);
+    }
+    function fit() {
+        root.fit-mode = true;
+        root.pan-x = 0px;
+        root.pan-y = 0px;
+    }
+    function actual(z: float) {
+        root.set-zoom(z, canvas.width / 2, canvas.height / 2);
+    }
+
+    VerticalLayout {
+        // ================= alatna traka =================
+        if !root.zen: Rectangle {
+            height: 42px;
+            background: Theme.bar;
+            HorizontalLayout {
+                padding: 5px;
+                spacing: 2px;
+                alignment: start;
+
+                ToolButton {
+                    icon: @image-url("icons/menu.svg");
+                    hint: "Meni";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { menu.show(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/open.svg");
+                    hint: "Otvori sliku (Ctrl+O)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.open-file(); }
+                }
+                Sep { }
+                ToolButton {
+                    icon: @image-url("icons/prev.svg");
+                    hint: "Prethodna (←)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.previous-image(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/next.svg");
+                    hint: "Sledeća (→)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.next-image(); }
+                }
+                Sep { }
+                ToolButton {
+                    icon: @image-url("icons/zoom-out.svg");
+                    hint: "Umanji (-)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.zoom-by(1 / 1.25, canvas.width / 2, canvas.height / 2); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/zoom-in.svg");
+                    hint: "Uvećaj (+)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.zoom-by(1.25, canvas.width / 2, canvas.height / 2); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/fit.svg");
+                    hint: "Prilagodi prozoru (0)";
+                    active: root.fit-mode;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.fit(); }
+                }
+                ToolButton {
+                    label: "1:1";
+                    hint: "Stvarna veličina (1)";
+                    active: !root.fit-mode && root.zoom == 1.0;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.actual(1.0); }
+                }
+                Sep { }
+                ToolButton {
+                    icon: @image-url("icons/rotate-left.svg");
+                    hint: "Rotiraj ulevo ([)";
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.rotate-left(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/rotate-right.svg");
+                    hint: "Rotiraj udesno (])";
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.rotate-right(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/flip-h.svg");
+                    hint: "Okreni horizontalno (H)";
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.flip-h(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/flip-v.svg");
+                    hint: "Okreni vertikalno (V)";
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.flip-v(); }
+                }
+                Sep { }
+                ToolButton {
+                    icon: @image-url("icons/crop.svg");
+                    hint: "Crop (X) — izaberi oblast, Enter primeni";
+                    active: root.tool == 1;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(1); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/shape-rect.svg");
+                    hint: "Pravougaonik";
+                    active: root.tool == 2;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(2); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/shape-ellipse.svg");
+                    hint: "Elipsa";
+                    active: root.tool == 3;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(3); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/shape-arrow.svg");
+                    hint: "Strelica";
+                    active: root.tool == 4;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(4); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/shape-pen.svg");
+                    hint: "Olovka";
+                    active: root.tool == 5;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(5); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/text.svg");
+                    hint: "Tekst — klikni na sliku i ukucaj";
+                    active: root.tool == 6;
+                    enabled: root.has-image && !root.animated;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.select-tool(6); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/undo.svg");
+                    hint: "Poništi (Ctrl+Z)";
+                    enabled: root.can-undo;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.undo(); }
+                }
+                Sep { }
+                ToolButton {
+                    icon: root.slideshow ? @image-url("icons/stop.svg") : @image-url("icons/play.svg");
+                    hint: "Slajdšou (S)";
+                    active: root.slideshow;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.toggle-slideshow(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/fullscreen.svg");
+                    hint: "Ceo ekran (F11)";
+                    active: root.full-screen;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.full-screen = !root.full-screen; }
+                }
+                ToolButton {
+                    icon: @image-url("icons/screenshot.svg");
+                    hint: "Snimak ekrana (P)";
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.take-screenshot(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ToolButton {
+                    icon: @image-url("icons/channels.svg");
+                    hint: "Kanali boja (R G B A U C)";
+                    active: root.channel != 0;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.set-channel(root.channel >= 5 ? 0 : root.channel + 1); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/thumbs.svg");
+                    hint: "Sličice (T)";
+                    active: root.thumbs-pos != 0;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.thumbs-pos = root.thumbs-pos == 2 ? 0 : root.thumbs-pos + 1; }
+                }
+                ToolButton {
+                    icon: @image-url("icons/info.svg");
+                    hint: "EXIF / informacije (I)";
+                    active: root.show-info;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.show-info = !root.show-info; }
+                }
+                Sep { }
+                ToolButton {
+                    icon: @image-url("icons/save.svg");
+                    hint: "Sačuvaj kao… (Ctrl+S)";
+                    enabled: root.has-image;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.save-as(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/copy.svg");
+                    hint: "Kopiraj u klipbord (Ctrl+C)";
+                    enabled: root.has-image;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.copy-image(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/rename.svg");
+                    hint: "Preimenuj (F2)";
+                    enabled: root.has-image;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.rename-begin(); }
+                }
+                ToolButton {
+                    icon: @image-url("icons/trash.svg");
+                    hint: "Premesti u korpu (Del)";
+                    enabled: root.has-image;
+                    hovered(h) => { root.hint = h; }
+                    clicked => { root.delete-image(); }
+                }
+            }
+        }
+
+        // ============ kontekstna linija alata ============
+        if !root.zen && root.tool != 0: Rectangle {
+            height: 38px;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding: 5px;
+                spacing: 6px;
+                alignment: start;
+                Text {
+                    text: root.tool == 1 ? "Crop: povuci pravougaonik, pa Enter" : (root.tool == 6 ? "Tekst (veličina = debljina), boja:" : "Boja i debljina:");
+                    color: Theme.text;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if root.tool != 1: HorizontalLayout {
+                    spacing: 6px;
+                    for c[i] in root.palette: Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: 2px;
+                        border-radius: 12px;
+                        background: c;
+                        border-width: root.ann-color-index == i ? 3px : 1px;
+                        border-color: root.ann-color-index == i ? Theme.accent : Theme.muted;
+                        TouchArea { clicked => { root.ann-color-index = i; } }
+                    }
+                    ToolButton {
+                        label: "−";
+                        hint: "Tanje";
+                        hovered(h) => { root.hint = h; }
+                        clicked => { root.ann-width = Math.max(1, root.ann-width - 1); }
+                    }
+                    Text {
+                        text: root.ann-width;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        width: 20px;
+                    }
+                    ToolButton {
+                        label: "+";
+                        hint: "Deblje";
+                        hovered(h) => { root.hint = h; }
+                        clicked => { root.ann-width = Math.min(20, root.ann-width + 1); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.tool == 1: Button {
+                    text: "Primeni crop (Enter)";
+                    primary: true;
+                    clicked => { root.apply-crop(); }
+                }
+                Button {
+                    text: "Zatvori (Esc)";
+                    clicked => { root.select-tool(0); }
+                }
+            }
+        }
+
+        // ================= telo =================
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // sličice levo
+            if root.thumbs-pos == 2 && !root.zen && root.thumbs.length > 0: ThumbList {
+                thumbs: root.thumbs;
+                current-index: root.current-index;
+                goto(i) => { root.goto-image(i); }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                // ---------- platno ----------
+                canvas := Rectangle {
+                    vertical-stretch: 1;
+                    background: root.canvas-bg;
+                    clip: true;
+
+                    Image {
+                        source: root.current-image;
+                        visible: root.has-image;
+                        width: root.img-w * root.eff-zoom;
+                        height: root.img-h * root.eff-zoom;
+                        x: (canvas.width - self.width) / 2 + (root.fit-mode ? 0px : root.pan-x);
+                        y: (canvas.height - self.height) / 2 + (root.fit-mode ? 0px : root.pan-y);
+                        image-rendering: root.eff-zoom >= 3.0 ? ImageRendering.pixelated : ImageRendering.smooth;
+                    }
+
+                    Path {
+                        visible: root.has-image && root.preview-path != "";
+                        x: (canvas.width - self.width) / 2 + (root.fit-mode ? 0px : root.pan-x);
+                        y: (canvas.height - self.height) / 2 + (root.fit-mode ? 0px : root.pan-y);
+                        width: root.img-w * root.eff-zoom;
+                        height: root.img-h * root.eff-zoom;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: root.img-w / 1px;
+                        viewbox-height: root.img-h / 1px;
+                        commands: root.preview-path;
+                        stroke: root.preview-color;
+                        stroke-width: root.tool == 1 ? 2px : root.ann-width * root.ann-scale * root.eff-zoom * 1px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        fill: transparent;
+                    }
+
+                    Text {
+                        visible: !root.has-image;
+                        text: "Nema otvorene slike\n\nCtrl+O za otvaranje  •  P za snimak ekrana";
+                        color: Theme.muted;
+                        font-size: 18px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: 100%;
+                        height: 100%;
+                    }
+
+                    ta := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: root.tool != 0 ? MouseCursor.crosshair : (self.pressed && !root.fit-mode ? MouseCursor.grabbing : MouseCursor.default);
+                        property <bool> dragging: false;
+                        property <bool> tooling: false;
+                        property <length> start-x;
+                        property <length> start-y;
+
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.tool == 6 && root.has-image) {
+                                root.text-edit-x = Math.min(self.mouse-x, canvas.width - 290px);
+                                root.text-edit-y = Math.min(self.mouse-y, canvas.height - 40px);
+                                root.text-edit-ix = root.img-x(self.mouse-x);
+                                root.text-edit-iy = root.img-y(self.mouse-y);
+                                root.text-edit-visible = true;
+                            } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.tool != 0 && root.has-image) {
+                                self.tooling = true;
+                                root.tool-event(0, root.img-x(self.mouse-x), root.img-y(self.mouse-y));
+                            } else if (e.kind == PointerEventKind.down && (e.button == PointerEventButton.left || e.button == PointerEventButton.middle)) {
+                                self.dragging = true;
+                                self.start-x = root.pan-x;
+                                self.start-y = root.pan-y;
+                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                if (self.tooling) {
+                                    self.tooling = false;
+                                    root.tool-event(2, root.img-x(self.mouse-x), root.img-y(self.mouse-y));
+                                }
+                                self.dragging = false;
+                            } else if (e.kind == PointerEventKind.move) {
+                                if (self.tooling) {
+                                    root.tool-event(1, root.img-x(self.mouse-x), root.img-y(self.mouse-y));
+                                }
+                                if (self.dragging && !root.fit-mode) {
+                                    root.pan-x = self.start-x + (self.mouse-x - self.pressed-x);
+                                    root.pan-y = self.start-y + (self.mouse-y - self.pressed-y);
+                                }
+                                if (root.has-image) {
+                                    root.hover-pixel(
+                                        ((self.mouse-x - canvas.width / 2 - (root.fit-mode ? 0px : root.pan-x)) / root.eff-zoom + root.img-w / 2) / 1px,
+                                        ((self.mouse-y - canvas.height / 2 - (root.fit-mode ? 0px : root.pan-y)) / root.eff-zoom + root.img-h / 2) / 1px);
+                                }
+                            }
+                        }
+
+                        double-clicked => {
+                            if (root.tool != 0) {
+                                return;
+                            }
+                            if (root.fit-mode) {
+                                root.set-zoom(1.0, self.mouse-x, self.mouse-y);
+                            } else {
+                                root.fit();
+                            }
+                        }
+
+                        scroll-event(e) => {
+                            if (e.modifiers.control) {
+                                if (e.delta-y > 0) {
+                                    root.previous-image();
+                                } else if (e.delta-y < 0) {
+                                    root.next-image();
+                                }
+                                return accept;
+                            }
+                            // Proporcionalno delti: običan točkić = ~15% po koraku, touchpad = glatko.
+                            if (e.delta-y != 0px) {
+                                root.zoom-by(Math.pow(1.001165, e.delta-y / 1px), self.mouse-x, self.mouse-y);
+                            }
+                            return accept;
+                        }
+                    }
+
+                    if root.tool == 6 && root.text-edit-visible: Rectangle {
+                        x: root.text-edit-x;
+                        y: root.text-edit-y;
+                        width: 280px;
+                        height: 34px;
+                        FocusScope {
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.text-edit-visible = false;
+                                    key-handler.focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            LineEdit {
+                                placeholder-text: "Ukucaj tekst i pritisni Enter";
+                                text <=> root.text-edit-value;
+                                init => { self.focus(); }
+                                accepted(t) => {
+                                    root.text-edit-visible = false;
+                                    root.text-commit(t, root.text-edit-ix, root.text-edit-iy);
+                                    root.text-edit-value = "";
+                                    key-handler.focus();
+                                }
+                            }
+                        }
+                    }
+
+                    // obaveštenje (toast)
+                    if root.toast != "": Rectangle {
+                        y: 14px;
+                        x: (parent.width - self.width) / 2;
+                        width: toast-text.preferred-width + 28px;
+                        height: 32px;
+                        background: #000000cc;
+                        border-radius: 16px;
+                        toast-text := Text {
+                            text: root.toast;
+                            color: #ffffff;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // sličice dole
+                if root.thumbs-pos == 1 && !root.zen && root.thumbs.length > 0: ThumbStrip {
+                    thumbs: root.thumbs;
+                    current-index: root.current-index;
+                    goto(i) => { root.goto-image(i); }
+                }
+            }
+
+            // EXIF / info panel
+            if root.show-info && !root.zen: Rectangle {
+                width: 300px;
+                background: Theme.panel;
+                VerticalLayout {
+                    Rectangle {
+                        height: 34px;
+                        Text {
+                            x: 12px;
+                            text: "Informacije";
+                            color: Theme.text;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if root.exif.length == 0: Text {
+                        text: "Nema EXIF podataka";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                    ListView {
+                        for row in root.exif: Rectangle {
+                            height: val.preferred-height + 8px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Text {
+                                    text: row.key;
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    width: 110px;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                                val := Text {
+                                    text: row.value;
+                                    color: Theme.text;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ================= statusna linija =================
+        // Namerno bez layout-a: tekstovi zavise od zuma, a layout bi tu zavisnost
+        // vratio u veličinu platna (binding loop).
+        if !root.zen: Rectangle {
+            height: 26px;
+            background: Theme.bar;
+
+            Text {
+                x: 10px;
+                width: parent.width - 10px - 150px - 60px - 340px - 14px - 40px;
+                height: parent.height;
+                text: root.hint != "" ? root.hint : (root.file-name + (root.file-meta != "" ? "   •   " + root.file-meta : ""));
+                color: Theme.text;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.pixel-text != "": Rectangle {
+                x: parent.width - 150px - 60px - 340px - 14px - 20px;
+                y: (parent.height - 14px) / 2;
+                width: 14px;
+                height: 14px;
+                background: root.pixel-color;
+                border-width: 1px;
+                border-color: Theme.muted;
+            }
+            Text {
+                x: parent.width - 150px - 60px - 340px - 10px;
+                width: 340px;
+                height: parent.height;
+                text: root.pixel-text;
+                color: Theme.muted;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width - 150px - 60px - 10px;
+                width: 60px;
+                height: parent.height;
+                text: root.channel-name;
+                color: Theme.accent;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width - 150px - 10px;
+                width: 150px;
+                height: parent.height;
+                text: root.index-text + "   " + Math.round(root.eff-zoom * 100) + "%";
+                color: Theme.text;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
+    }
+
+    // ================= meni =================
+    menu := PopupWindow {
+        x: 6px;
+        y: 42px;
+        width: 300px;
+        height: menu-layout.preferred-height + 12px;
+        Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: 6px;
+            menu-layout := VerticalLayout {
+                padding: 6px;
+                MenuEntry { text: "Otvori…"; shortcut: "Ctrl+O"; clicked => { root.open-file(); } }
+                MenuEntry { text: "Sačuvaj kao…"; shortcut: "Ctrl+S"; clicked => { root.save-as(); } }
+                MenuEntry { text: "Kopiraj"; shortcut: "Ctrl+C"; clicked => { root.copy-image(); } }
+                MenuEntry { text: "Preimenuj"; shortcut: "F2"; clicked => { root.rename-begin(); } }
+                MenuEntry { text: "Premesti u korpu"; shortcut: "Del"; clicked => { root.delete-image(); } }
+                MenuSep { }
+                MenuEntry { text: "Snimak ekrana…"; shortcut: "P"; clicked => { root.take-screenshot(); } }
+                MenuEntry { text: "Slajdšou"; shortcut: "S"; checked: root.slideshow; clicked => { root.toggle-slideshow(); } }
+                MenuEntry { text: "Zen režim"; shortcut: "Z"; checked: root.zen; clicked => { root.zen = !root.zen; } }
+                MenuEntry { text: "Informacije / EXIF"; shortcut: "I"; checked: root.show-info; clicked => { root.show-info = !root.show-info; } }
+                MenuEntry { text: "Pozadina (tamna/siva/bela)"; shortcut: "D"; clicked => { root.bg-mode = root.bg-mode >= 2 ? 0 : root.bg-mode + 1; } }
+                MenuSep { }
+                MenuEntry { text: "Sličice: isključene"; checked: root.thumbs-pos == 0; clicked => { root.thumbs-pos = 0; } }
+                MenuEntry { text: "Sličice: dole"; checked: root.thumbs-pos == 1; clicked => { root.thumbs-pos = 1; } }
+                MenuEntry { text: "Sličice: levo"; checked: root.thumbs-pos == 2; clicked => { root.thumbs-pos = 2; } }
+                if root.recent.length > 0: MenuSep { }
+                for r[i] in root.recent: MenuEntry {
+                    text: r;
+                    clicked => { root.open-recent(i); }
+                }
+                MenuSep { }
+                MenuEntry { text: "Izlaz"; shortcut: "Q"; clicked => { root.quit(); } }
+            }
+        }
+    }
+
+    // ================= preimenovanje =================
+    if root.rename-visible: Rectangle {
+        background: #00000088;
+        TouchArea { }
+        Rectangle {
+            width: 440px;
+            height: 120px;
+            x: (parent.width - self.width) / 2;
+            y: 80px;
+            background: Theme.panel;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                Text {
+                    text: "Novo ime fajla";
+                    color: Theme.text;
+                    font-weight: 700;
+                }
+                rename-input := LineEdit {
+                    text <=> root.rename-text;
+                    init => { self.focus(); }
+                    accepted(t) => {
+                        root.rename-visible = false;
+                        root.rename-commit(t);
+                        key-handler.focus();
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: "Otkaži";
+                        clicked => {
+                            root.rename-visible = false;
+                            key-handler.focus();
+                        }
+                    }
+                    Button {
+                        text: "Preimenuj";
+                        primary: true;
+                        clicked => {
+                            root.rename-visible = false;
+                            root.rename-commit(root.rename-text);
+                            key-handler.focus();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= tastatura =================
+    key-handler := FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control) {
+                if (event.text == "o") { root.open-file(); return accept; }
+                if (event.text == "s") { root.save-as(); return accept; }
+                if (event.text == "c") { root.copy-image(); return accept; }
+                if (event.text == "q") { root.quit(); return accept; }
+                if (event.text == "z") { root.undo(); return accept; }
+                if (event.text == "0") { root.fit(); return accept; }
+                return reject;
+            }
+            if (event.text == Key.RightArrow || event.text == Key.PageDown || event.text == " ") {
+                root.next-image();
+            } else if (event.text == Key.LeftArrow || event.text == Key.PageUp || event.text == Key.Backspace) {
+                root.previous-image();
+            } else if (event.text == Key.Home) {
+                root.first-image();
+            } else if (event.text == Key.End) {
+                root.last-image();
+            } else if (event.text == "+" || event.text == "=") {
+                root.zoom-by(1.25, canvas.width / 2, canvas.height / 2);
+            } else if (event.text == "-") {
+                root.zoom-by(1 / 1.25, canvas.width / 2, canvas.height / 2);
+            } else if (event.text == "0" || event.text == "f") {
+                root.fit();
+            } else if (event.text == "1") {
+                root.actual(1.0);
+            } else if (event.text == "2") {
+                root.actual(2.0);
+            } else if (event.text == "3") {
+                root.actual(3.0);
+            } else if (event.text == "4") {
+                root.actual(4.0);
+            } else if (event.text == Key.F11) {
+                root.full-screen = !root.full-screen;
+            } else if (event.text == "x") {
+                root.select-tool(1);
+            } else if (event.text == Key.Return) {
+                if (root.tool == 1) {
+                    root.apply-crop();
+                } else {
+                    return reject;
+                }
+            } else if (event.text == Key.Escape) {
+                if (root.tool != 0) {
+                    root.select-tool(0);
+                } else if (root.full-screen) {
+                    root.full-screen = false;
+                } else if (root.zen) {
+                    root.zen = false;
+                } else if (root.slideshow) {
+                    root.toggle-slideshow();
+                } else {
+                    root.fit();
+                }
+            } else if (event.text == "z") {
+                root.zen = !root.zen;
+            } else if (event.text == "i") {
+                root.show-info = !root.show-info;
+            } else if (event.text == "t") {
+                root.thumbs-pos = root.thumbs-pos == 2 ? 0 : root.thumbs-pos + 1;
+            } else if (event.text == "s") {
+                root.toggle-slideshow();
+            } else if (event.text == "d") {
+                root.bg-mode = root.bg-mode >= 2 ? 0 : root.bg-mode + 1;
+            } else if (event.text == "[") {
+                root.rotate-left();
+            } else if (event.text == "]") {
+                root.rotate-right();
+            } else if (event.text == "h") {
+                root.flip-h();
+            } else if (event.text == "v") {
+                root.flip-v();
+            } else if (event.text == "r") {
+                root.set-channel(2);
+            } else if (event.text == "g") {
+                root.set-channel(3);
+            } else if (event.text == "b") {
+                root.set-channel(4);
+            } else if (event.text == "a") {
+                root.set-channel(5);
+            } else if (event.text == "u") {
+                root.set-channel(1);
+            } else if (event.text == "c") {
+                root.set-channel(0);
+            } else if (event.text == "p") {
+                root.take-screenshot();
+            } else if (event.text == "q") {
+                root.quit();
+            } else if (event.text == Key.Delete) {
+                root.delete-image();
+            } else if (event.text == Key.F2) {
+                root.rename-begin();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+}

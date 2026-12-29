@@ -1,0 +1,289 @@
+import { Button, CheckBox, SpinBox } from "std-widgets.slint";
+import { Theme } from "components.slint";
+
+component RadioRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 30px;
+    border-radius: 4px;
+    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        spacing: 10px;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: root.enabled ? Theme.accent : Theme.muted;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.selected ? Theme.accent : transparent;
+                x: 2px;
+                y: 2px;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Dijalog kao u lximage-qt: celi ekran / aktivni prozor / oblast + odlaganje + pokazivač.
+export component ScreenshotDialog inherits Window {
+    title: "Snimak ekrana";
+    preferred-width: 400px;
+    preferred-height: 330px;
+    background: Theme.panel;
+
+    in property <bool> window-mode-enabled: true;
+    in property <string> note;
+    in-out property <int> mode: 0;
+    in-out property <int> delay: 0;
+    in-out property <bool> cursor: false;
+    callback accepted(int, int, bool);
+    callback cancelled();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+
+        Text {
+            text: "Šta želiš da snimiš?";
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 700;
+        }
+        RadioRow {
+            text: "Ceo ekran";
+            selected: root.mode == 0;
+            clicked => {
+                root.mode = 0;
+            }
+        }
+        RadioRow {
+            text: "Oblast (biraš mišem posle snimanja)";
+            selected: root.mode == 1;
+            clicked => {
+                root.mode = 1;
+            }
+        }
+        RadioRow {
+            text: "Aktivni prozor";
+            selected: root.mode == 2;
+            enabled: root.window-mode-enabled;
+            clicked => {
+                root.mode = 2;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            padding-top: 6px;
+            Text {
+                text: "Odlaganje (sekundi):";
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            SpinBox {
+                value <=> root.delay;
+                minimum: 0;
+                maximum: 60;
+            }
+        }
+        CheckBox {
+            text: "Uključi pokazivač miša";
+            checked <=> root.cursor;
+        }
+        Text {
+            text: root.note;
+            color: Theme.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Otkaži";
+                clicked => {
+                    root.cancelled();
+                }
+            }
+            Button {
+                text: "Snimi";
+                primary: true;
+                clicked => {
+                    root.accepted(root.mode, root.delay, root.cursor);
+                }
+            }
+        }
+    }
+}
+
+// Preko celog ekrana prikaže snimak; korisnik vuče pravougaonik (isto kao ScreenshotSelectArea u lximage-qt).
+export component RegionWindow inherits Window {
+    title: "Izaberi oblast";
+    full-screen: true;
+    background: #000000;
+    forward-focus: keys;
+
+    in property <image> shot;
+    callback selected(float, float, float, float);
+    callback cancelled();
+
+    property <length> shot-w: root.shot.width * 1px;
+    property <length> shot-h: root.shot.height * 1px;
+    property <float> s: shot-w > 0px && shot-h > 0px ? Math.min(root.width / shot-w, root.height / shot-h) : 1.0;
+    property <length> disp-w: shot-w * s;
+    property <length> disp-h: shot-h * s;
+    property <length> ox: (root.width - disp-w) / 2;
+    property <length> oy: (root.height - disp-h) / 2;
+
+    property <bool> dragging: false;
+    property <length> sx;
+    property <length> sy;
+    property <length> ex;
+    property <length> ey;
+    property <length> rx: Math.max(Math.min(sx, ex), ox);
+    property <length> ry: Math.max(Math.min(sy, ey), oy);
+    property <length> rx2: Math.min(Math.max(sx, ex), ox + disp-w);
+    property <length> ry2: Math.min(Math.max(sy, ey), oy + disp-h);
+    property <length> rw: Math.max(rx2 - rx, 0px);
+    property <length> rh: Math.max(ry2 - ry, 0px);
+    property <bool> has-sel: rw > 4px && rh > 4px;
+
+    function confirm() {
+        if (root.has-sel) {
+            root.selected((root.rx - root.ox) / root.s / 1px, (root.ry - root.oy) / root.s / 1px, root.rw / root.s / 1px, root.rh / root.s / 1px);
+        }
+    }
+
+    Image {
+        source: root.shot;
+        x: root.ox;
+        y: root.oy;
+        width: root.disp-w;
+        height: root.disp-h;
+    }
+
+    // zatamnjenje van izbora
+    if !root.has-sel: Rectangle {
+        background: #00000066;
+    }
+    if root.has-sel: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.ry;
+        background: #000000aa;
+    }
+    if root.has-sel: Rectangle {
+        x: 0px;
+        y: root.ry2;
+        width: root.width;
+        height: root.height - root.ry2;
+        background: #000000aa;
+    }
+    if root.has-sel: Rectangle {
+        x: 0px;
+        y: root.ry;
+        width: root.rx;
+        height: root.rh;
+        background: #000000aa;
+    }
+    if root.has-sel: Rectangle {
+        x: root.rx2;
+        y: root.ry;
+        width: root.width - root.rx2;
+        height: root.rh;
+        background: #000000aa;
+    }
+    if root.has-sel: Rectangle {
+        x: root.rx;
+        y: root.ry;
+        width: root.rw;
+        height: root.rh;
+        border-width: 1px;
+        border-color: #ffffff;
+    }
+    if root.has-sel: Rectangle {
+        x: root.rx;
+        y: Math.max(root.ry - 24px, 0px);
+        width: lbl.preferred-width + 12px;
+        height: 22px;
+        background: #000000cc;
+        border-radius: 3px;
+        lbl := Text {
+            text: Math.round(root.rw / root.s / 1px) + " × " + Math.round(root.rh / root.s / 1px);
+            color: #ffffff;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Text {
+        visible: !root.has-sel && !root.dragging;
+        text: "Povuci mišem da izabereš oblast  •  Esc za otkazivanje";
+        color: #ffffff;
+        font-size: 16px;
+        horizontal-alignment: center;
+        y: 24px;
+        width: parent.width;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancelled();
+                return accept;
+            } else if (event.text == Key.Return) {
+                root.confirm();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: MouseCursor.crosshair;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.sx = self.mouse-x;
+                root.sy = self.mouse-y;
+                root.ex = self.mouse-x;
+                root.ey = self.mouse-y;
+            } else if (e.kind == PointerEventKind.move && root.dragging) {
+                root.ex = self.mouse-x;
+                root.ey = self.mouse-y;
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.dragging = false;
+                root.ex = self.mouse-x;
+                root.ey = self.mouse-y;
+                root.confirm();
+            } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.cancelled();
+            }
+        }
+    }
+}

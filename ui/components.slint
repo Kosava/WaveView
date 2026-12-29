@@ -1,0 +1,210 @@
+import { ListView } from "std-widgets.slint";
+// Zajedničke komponente: tema, dugmad alatne trake, stavke menija, sličice.
+
+export struct ThumbItem {
+    name: string,
+    thumb: image,
+    current: bool,
+}
+
+export struct ExifRow {
+    key: string,
+    value: string,
+}
+
+export global Theme {
+    out property <color> bar: #2b2d31;
+    out property <color> bar-dark: #1f2023;
+    out property <color> panel: #2f3136;
+    out property <color> border: #1a1b1e;
+    out property <color> text: #dcddde;
+    out property <color> muted: #8e9297;
+    out property <color> accent: #4f8cff;
+    out property <color> hover: #3d4047;
+}
+
+export component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    callback hovered(string);
+
+    width: 32px;
+    height: 32px;
+    border-radius: 5px;
+    background: ta.pressed ? Theme.accent.darker(0.3)
+        : (root.active ? Theme.accent.with-alpha(0.35)
+        : (ta.has-hover && root.enabled ? Theme.hover : transparent));
+
+    if root.label == "": Image {
+        source: root.icon;
+        colorize: root.enabled ? Theme.text : Theme.muted.with-alpha(0.5);
+        width: 18px;
+        height: 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.label != "": Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+        changed has-hover => {
+            root.hovered(self.has-hover ? root.hint : "");
+        }
+    }
+}
+
+export component Sep inherits Rectangle {
+    width: 1px;
+    height: 20px;
+    background: Theme.hover;
+}
+
+export component MenuEntry inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+    in property <bool> checked: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 4px;
+    background: ta.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text {
+            text: (root.checked ? "✓ " : "") + root.text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.shortcut;
+            color: Theme.muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component MenuSep inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        y: 4px;
+        height: 1px;
+        background: Theme.hover;
+    }
+}
+
+export component ThumbCell inherits Rectangle {
+    in property <ThumbItem> item;
+    callback clicked();
+
+    width: 84px;
+    height: 84px;
+    border-radius: 4px;
+    background: root.item.current ? Theme.accent.with-alpha(0.35) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.item.current ? 2px : 0px;
+    border-color: Theme.accent;
+
+    Image {
+        source: root.item.thumb;
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        image-fit: contain;
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Horizontalna traka sličica (dole). Sama drži logiku "skroluj do trenutne".
+export component ThumbStrip inherits Rectangle {
+    in property <[ThumbItem]> thumbs;
+    in property <int> current-index;
+    callback goto(int);
+
+    height: 96px;
+    background: Theme.bar-dark;
+
+    function center-current() {
+        flick.content-x = -Math.max(0px, Math.min(root.current-index * 88px - (flick.width - 88px) / 2, flick.content-width - flick.width));
+    }
+    changed current-index => {
+        root.center-current();
+    }
+    init => {
+        root.center-current();
+    }
+
+    flick := Flickable {
+        content-width: root.thumbs.length * 88px + 12px;
+        for t[i] in root.thumbs: ThumbCell {
+            item: t;
+            x: 6px + i * 88px;
+            y: 6px;
+            clicked => {
+                root.goto(i);
+            }
+        }
+    }
+}
+
+// Vertikalna lista sličica (levo) – virtuelizovana (ListView), pa je laka i za hiljade slika.
+export component ThumbList inherits Rectangle {
+    in property <[ThumbItem]> thumbs;
+    in property <int> current-index;
+    callback goto(int);
+
+    width: 96px;
+    background: Theme.bar-dark;
+
+    function center-current() {
+        list.content-y = -Math.max(0px, Math.min(root.current-index * 88px - (list.height - 88px) / 2, list.content-height - list.height));
+    }
+    changed current-index => {
+        root.center-current();
+    }
+    init => {
+        root.center-current();
+    }
+
+    list := ListView {
+        for t[i] in root.thumbs: ThumbCell {
+            item: t;
+            x: 6px;
+            height: 88px;
+            clicked => {
+                root.goto(i);
+            }
+        }
+    }
+}
