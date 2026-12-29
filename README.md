@@ -27,6 +27,8 @@ Za prijavu greške pokreni `waveview --screenshot-region`, izaberi oblast, dodaj
 ### Uređivanje i rad sa fajlovima
 - **Alatna traka** sa ikonicama + statusna linija (ime, dimenzije, veličina, format, indeks, zum)
 - **Sličice** dole ili levo (ili isključene), skroluju se do trenutne slike
+- **Histogram** (`I`) prikazuje svetlinu od 0 do 255. Tasterima `R`, `G`, `B` i `A` izdvoji kanal, a sa `C` vrati prikaz svetline. Visina stubaca je relativna u odnosu na najčešću vrednost. Potpuno providni pikseli ulaze samo u histogram alfa kanala. Za animirani GIF koristi se prvi kadar.
+- **Prevlačenje na X11** — prevuci jednu sliku za pregled njenog foldera ili više slika za pregled izbora. Nepodržani fajlovi se preskaču.
 - **EXIF panel** (`I`), automatska rotacija po EXIF orijentaciji
 - **Anotacije**: pravougaonik, elipsa, strelica, olovka i **tekst** (klik → ukucaj → Enter, Esc otkazuje) — 6 boja, debljina 1–20, pregled uživo
 - **Crop** (`X`): povuci oblast, `Enter` primeni; **opoziv** `Ctrl+Z` (do 20 koraka i 256 MiB istorije, uz najmanje jedan korak čak i za veće slike, važi i za rotaciju/flip)
@@ -109,7 +111,7 @@ bind = SHIFT, Print, exec, waveview --screenshot-region
 | `R` `G` `B` `A` `U` `C` | Kanali boja |
 | `S` | Slajdšou (interval u `settings.json`, podrazumevano 3 s) |
 | `T` | Sličice: dole → levo → isključene |
-| `I` | EXIF / informacije |
+| `I` | Histogram / EXIF / informacije |
 | `Z` | Zen režim |
 | `D` | Pozadina |
 | `F11` | Ceo ekran |
@@ -161,11 +163,11 @@ ui/components.slint  tema, dugmad, sličice      ui/icons/*.svg   ikonice
   testiran u Xvfb-u, ali `libwayshot` putanju treba proveriti na labwc-u.
 - Pokazivač miša se ne hvata na X11; na Wayland-u zavisi od kompozitora.
 - Tekst je jedna linija (bez zamene reda) i koristi sistemski sans-serif font; nema numerisanih
-  oznaka, histograma ni poređenja slika iz
+  oznaka ni poređenja slika iz
   oculante-a. Anotacije i crop se upisuju u piksele (nije nedestruktivno), a JPEG se ponovo
   kodira pri čuvanju.
 - Nema AVIF, HEIC, JPEG XL, RAW, PSD, DDS, multipage TIFF (samo prva strana).
-- Nema drag-and-drop fajlova u prozor; nema otpremanja na ImgBB.
+- Prevlačenje fajlova u prozor je predviđeno za X11. Za Wayland koristi `Ctrl+O`.
 - HDR/EXR se prikazuju prostim clamp + gama (bez pravog tonemapiranja).
 - Sličice se dekodiraju za vidljivi deo liste i okolne slike. Imena svih fajlova i dalje se učitavaju pri otvaranju foldera.
 - Prozor mora imati fokus da bi radile prečice (kao i u svakoj Slint aplikaciji).

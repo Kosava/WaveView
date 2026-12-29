@@ -35,6 +35,7 @@ jobs:
           window=$(timeout 30 xdotool search --sync --onlyvisible --name '1[.]svg.*WaveView' | head -1)
           test -n "$window"
           xdotool windowfocus "$window"
+          xdotool key --delay 300 i r g b a c
           xdotool key End
           timeout 15 xdotool search --sync --onlyvisible --name '120[.]svg.*WaveView'
           xdotool key --delay 400 t Home

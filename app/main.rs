@@ -1,4 +1,5 @@
 mod annotate;
+mod histogram;
 mod loader;
 mod limits;
 mod ops;
@@ -41,6 +42,7 @@ enum Response {
         index: usize,
         thumb: Option<Thumb>,
     },
+    Histogram(u64, Box<histogram::Histogram>),
     Shot(Result<RgbaImage, String>),
 }
 
@@ -100,6 +102,24 @@ fn spawn_loader(resp_tx: mpsc::Sender<Response>) -> mpsc::Sender<Request> {
 // =====================================================================
 //  Kontekst aplikacije
 // =====================================================================
+
+type HistogramJob = (u64, std::sync::Weak<RgbaImage>);
+
+fn histogram_worker(tx: mpsc::Sender<Response>) -> mpsc::Sender<HistogramJob> {
+    let (send, recv) = mpsc::channel::<HistogramJob>();
+    std::thread::spawn(move || {
+        while let Ok(first) = recv.recv() {
+            let (id, pixels) = recv.try_iter().last().unwrap_or(first);
+            let Some(image) = pixels.upgrade() else { continue };
+            let bins = histogram::count(image.as_raw());
+            if tx.send(Response::Histogram(id, bins)).is_err() {
+                return;
+            }
+            wake();
+        }
+    });
+    send
+}
 
 struct ThumbnailBatch {
     gen: u64,
@@ -174,6 +194,9 @@ struct Ctx {
     resp_tx: mpsc::Sender<Response>,
     resp_rx: mpsc::Receiver<Response>,
     thumbs: Rc<VecModel<ThumbItem>>,
+    histogram_tx: mpsc::Sender<HistogramJob>,
+    histogram_id: Cell<u64>,
+    bins: RefCell<Option<Box<histogram::Histogram>>>,
     thumb_gen: Cell<u64>,
     thumb_tx: mpsc::Sender<ThumbnailBatch>,
     viewport: Cell<(usize, usize)>,
@@ -476,6 +499,28 @@ impl Ctx {
 
     // ---------------- prikaz ----------------
 
+    fn request_histogram(&self) {
+        let Some(w) = self.win() else { return };
+        let id = self.histogram_id.get() + 1;
+        self.histogram_id.set(id);
+        self.bins.borrow_mut().take();
+        w.set_histogram(ModelRc::default());
+        if w.get_show_info() && !w.get_zen() {
+            if let Some(c) = self.cur.borrow().as_ref() {
+                let _ = self.histogram_tx.send((id, Arc::downgrade(&c.image)));
+            }
+        }
+    }
+
+    fn display_histogram(&self) {
+        let Some(w) = self.win() else { return };
+        let bins = self.bins.borrow();
+        let Some(bins) = bins.as_ref() else { return };
+        let channel = (w.get_channel() - 1).clamp(0, 4) as usize;
+        let bars = histogram::heights(&bins[channel]);
+        w.set_histogram(ModelRc::from(Rc::new(VecModel::from(bars))));
+    }
+
     fn refresh_view(&self) {
         let Some(win) = self.win() else { return };
         let channel = Channel::from_index(win.get_channel());
@@ -564,6 +609,7 @@ impl Ctx {
             w.set_channel(ch);
         }
         self.refresh_view();
+        self.display_histogram();
     }
 
     /// Zamenjuje sliku novom (uz istoriju za opoziv) i osvežava prikaz.
@@ -602,6 +648,7 @@ impl Ctx {
 
     /// can-undo i debljina linije prema veličini slike.
     fn sync_edit_state(&self) {
+        self.request_histogram();
         let (Some(w), cur) = (self.win(), self.cur.borrow()) else { return };
         match cur.as_ref() {
             Some(c) => {
@@ -1136,6 +1183,12 @@ impl Ctx {
                         }
                     }
                 }
+                Response::Histogram(id, bins) => {
+                    if id == self.histogram_id.get() {
+                        *self.bins.borrow_mut() = Some(bins);
+                        self.display_histogram();
+                    }
+                }
                 Response::Shot(res) => self.on_shot(res),
             }
         }
@@ -1360,6 +1413,9 @@ fn main() -> Result<()> {
         prefetching: RefCell::new(HashSet::new()),
         cur: RefCell::new(None),
         req_tx,
+        histogram_tx: histogram_worker(resp_tx.clone()),
+        histogram_id: Cell::new(0),
+        bins: RefCell::new(None),
         thumb_tx: thumbnail_worker(resp_tx.clone()),
         resp_tx,
         resp_rx,
@@ -1400,6 +1456,33 @@ fn main() -> Result<()> {
         }};
     }
     on!(on_thumb_range, |c, first, count| c.request_thumbs(first.max(0) as usize, count.max(0) as usize));
+    on!(on_histogram_requested, |c| c.request_histogram());
+    // X11 sends one DroppedFile per path. Batch the selection into one navigation list.
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        let pending = Rc::new(RefCell::new(Vec::new()));
+        let timer = Timer::default();
+        let weak = Rc::downgrade(&ctx);
+        win.window().on_winit_window_event(move |_, event| {
+            if let WindowEvent::DroppedFile(path) = event {
+                pending.borrow_mut().push(path.clone());
+                let paths = pending.clone();
+                let weak = weak.clone();
+                timer.start(TimerMode::SingleShot, Duration::from_millis(80), move || {
+                    let Some(c) = weak.upgrade() else { return };
+                    let mut files = std::mem::take(&mut *paths.borrow_mut());
+                    files.retain(|p| p.is_file() && loader::is_supported(p));
+                    match files.len() {
+                        0 => c.toast("Prevuci podržanu sliku."),
+                        1 => c.open_path(&files[0]),
+                        _ if c.confirm_leave() => c.open_list(files, 0),
+                        _ => (),
+                    }
+                });
+            }
+            EventResult::Propagate
+        });
+    }
     on!(on_open_file, |c| c.open_dialog());
     on!(on_open_recent, |c, i| {
         let p = c.settings.borrow().recent.get(i as usize).cloned();

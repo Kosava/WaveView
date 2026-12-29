@@ -8,7 +8,7 @@ Najviše smisla ima razvijati WaveView za korisnike koji često objašnjavaju ne
 |---|---|---|
 | [LXImage-Qt](https://github.com/lxqt/lximage-qt) | Pregled slika i snimanje ekrana u LXQt-u | Najbliži po nameni. Uz snimanje nudimo pregled pojedinačnih kanala i RGBA vrednosti. Snimanje na Wayland-u još treba potvrditi na stvarnom sistemu. |
 | [Gwenview](https://apps.kde.org/gwenview/) | Pregled kolekcija, anotacije i korekcije osvetljenja, kontrasta i game | Imamo osnovne oznake i isecanje. Za korekciju fotografija Gwenview ima širi izbor alata. |
-| [Oculante](https://github.com/woelper/oculante/releases) | Histogram i podrška za više RAW formata | Imamo pregled piksela i kanala. Za analizu ekspozicije i rad sa RAW fotografijama Oculante je bolji izbor. |
+| [Oculante](https://github.com/woelper/oculante/releases) | Histogram i podrška za više RAW formata | Imamo histogram i pregled piksela i kanala. Za rad sa RAW fotografijama Oculante je bolji izbor. |
 
 ## P0 — pre prvog preporučenog izdanja
 
@@ -28,6 +28,9 @@ Najviše smisla ima razvijati WaveView za korisnike koji često objašnjavaju ne
 
 ## P2 — sledeće funkcije
 
-- [ ] Dodati prevlačenje fajlova u prozor i ponovno otvaranje izmenjenog fajla sa diska.
-- [ ] Dodati histogram i poređenje dve slike sa povezanim zumom i pomeranjem.
+- [x] Dodati prevlačenje jedne ili više slika na X11.
+- [ ] Proveriti prevlačenje iz fajl menadžera i dodati podršku na Wayland-u.
+- [ ] Dodati ponovno otvaranje izmenjenog fajla sa diska.
+- [x] Dodati histogram svetline i RGBA kanala u panel sa informacijama.
+- [ ] Dodati poređenje dve slike sa povezanim zumom i pomeranjem.
 - [ ] Proceniti AVIF, HEIC i JPEG XL po dodatnim zavisnostima, brzini i veličini paketa.

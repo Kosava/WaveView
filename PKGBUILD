@@ -1,6 +1,6 @@
 pkgname=waveview
 pkgver=0.2.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Brz pregledač slika sa snimanjem ekrana (Rust + Slint, Wayland i X11)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Kosava/WaveView"

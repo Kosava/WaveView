@@ -28,6 +28,10 @@ export component ImageViewerWindow inherits Window {
     in property <bool> animated: false;
     in property <[ThumbItem]> thumbs;
     in property <[ExifRow]> exif;
+    in property <[int]> histogram;
+    callback histogram-requested();
+    private property <bool> info-visible: root.show-info && !root.zen;
+    changed info-visible => { root.histogram-requested(); }
     in property <[string]> recent;
 
     // ---- stanje prikaza (dvosmerno) ----
@@ -601,7 +605,7 @@ export component ImageViewerWindow inherits Window {
             }
 
             // EXIF / info panel
-            if root.show-info && !root.zen: Rectangle {
+            if root.info-visible: Rectangle {
                 width: 300px;
                 background: Theme.panel;
                 VerticalLayout {
@@ -613,6 +617,52 @@ export component ImageViewerWindow inherits Window {
                             color: Theme.text;
                             font-weight: 700;
                             vertical-alignment: center;
+                        }
+                    }
+                    if root.has-image: Rectangle {
+                        height: 160px;
+                        Text {
+                            x: 22px;
+                            height: 24px;
+                            color: Theme.text;
+                            font-size: 12px;
+                            text: "Histogram · " + (root.channel < 2 ? "svetlina" : root.channel-name)
+                                + (root.animated ? " · prvi kadar" : "");
+                        }
+                        graph := Rectangle {
+                            x: 22px;
+                            y: 26px;
+                            width: 256px;
+                            height: 96px;
+                            background: Theme.bar-dark;
+                            for line in 3: Rectangle {
+                                x: (line + 1) * 64px;
+                                width: 1px;
+                                background: Theme.hover;
+                            }
+                            for bar[i] in root.histogram: Rectangle {
+                                x: i * 1px;
+                                width: 1px;
+                                height: bar * 1px;
+                                y: parent.height - self.height;
+                                background: root.channel == 2 ? #ff7676 :
+                                    root.channel == 3 ? #73dc91 :
+                                    root.channel == 4 ? #73aaff : Theme.text;
+                            }
+                        }
+                        HorizontalLayout {
+                            x: 22px;
+                            y: 126px;
+                            width: 256px;
+                            height: 22px;
+                            Text { text: "0"; color: Theme.muted; font-size: 11px; }
+                            Text {
+                                text: "C    R    G    B    A";
+                                color: Theme.text;
+                                horizontal-alignment: center;
+                                font-size: 11px;
+                            }
+                            Text { text: "255"; color: Theme.muted; horizontal-alignment: right; font-size: 11px; }
                         }
                     }
                     if root.exif.length == 0: Text {
@@ -729,7 +779,7 @@ export component ImageViewerWindow inherits Window {
                 MenuEntry { text: "Snimak ekrana…"; shortcut: "P"; clicked => { root.take-screenshot(); } }
                 MenuEntry { text: "Slajdšou"; shortcut: "S"; checked: root.slideshow; clicked => { root.toggle-slideshow(); } }
                 MenuEntry { text: "Zen režim"; shortcut: "Z"; checked: root.zen; clicked => { root.zen = !root.zen; } }
-                MenuEntry { text: "Informacije / EXIF"; shortcut: "I"; checked: root.show-info; clicked => { root.show-info = !root.show-info; } }
+                MenuEntry { text: "Informacije / histogram / EXIF"; shortcut: "I"; checked: root.show-info; clicked => { root.show-info = !root.show-info; } }
                 MenuEntry { text: "Pozadina (tamna/siva/bela)"; shortcut: "D"; clicked => { root.bg-mode = root.bg-mode >= 2 ? 0 : root.bg-mode + 1; } }
                 MenuSep { }
                 MenuEntry { text: "Sličice: isključene"; checked: root.thumbs-pos == 0; clicked => { root.thumbs-pos = 0; } }
