@@ -150,6 +150,11 @@ export component ThumbCell inherits Rectangle {
 export component ThumbStrip inherits Rectangle {
     in property <[ThumbItem]> thumbs;
     in property <int> current-index;
+    callback visible-range(int, int);
+    private property <int> first-row: Math.max(0, Math.floor(-flick.content-x / 88px) - 1);
+    private property <int> row-count: Math.ceil(flick.width / 88px) + 3;
+    changed first-row => { root.visible-range(root.first-row, root.row-count); }
+    changed row-count => { root.visible-range(root.first-row, root.row-count); }
     callback goto(int);
 
     height: 96px;
@@ -163,16 +168,17 @@ export component ThumbStrip inherits Rectangle {
     }
     init => {
         root.center-current();
+        root.visible-range(root.first-row, root.row-count);
     }
 
     flick := Flickable {
         content-width: root.thumbs.length * 88px + 12px;
-        for t[i] in root.thumbs: ThumbCell {
-            item: t;
-            x: 6px + i * 88px;
+        for unused[slot] in Math.max(0, Math.min(root.row-count, root.thumbs.length - root.first-row)): ThumbCell {
+            item: root.thumbs[root.first-row + slot];
+            x: 6px + (root.first-row + slot) * 88px;
             y: 6px;
             clicked => {
-                root.goto(i);
+                root.goto(root.first-row + slot);
             }
         }
     }
@@ -182,6 +188,11 @@ export component ThumbStrip inherits Rectangle {
 export component ThumbList inherits Rectangle {
     in property <[ThumbItem]> thumbs;
     in property <int> current-index;
+    callback visible-range(int, int);
+    private property <int> first-row: Math.max(0, Math.floor(-list.content-y / 88px) - 1);
+    private property <int> row-count: Math.ceil(list.height / 88px) + 3;
+    changed first-row => { root.visible-range(root.first-row, root.row-count); }
+    changed row-count => { root.visible-range(root.first-row, root.row-count); }
     callback goto(int);
 
     width: 96px;
@@ -195,6 +206,7 @@ export component ThumbList inherits Rectangle {
     }
     init => {
         root.center-current();
+        root.visible-range(root.first-row, root.row-count);
     }
 
     list := ListView {

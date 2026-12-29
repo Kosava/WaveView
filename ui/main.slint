@@ -65,6 +65,11 @@ export component ImageViewerWindow inherits Window {
     callback first-image();
     callback last-image();
     callback goto-image(int);
+    callback thumb-range(int, int);
+    private property <bool> thumbs-hidden: root.zen || root.thumbs-pos == 0;
+    changed thumbs-hidden => {
+        if root.thumbs-hidden { root.thumb-range(0, 0); }
+    }
     callback rotate-left();
     callback rotate-right();
     callback flip-h();
@@ -415,6 +420,7 @@ export component ImageViewerWindow inherits Window {
             if root.thumbs-pos == 2 && !root.zen && root.thumbs.length > 0: ThumbList {
                 thumbs: root.thumbs;
                 current-index: root.current-index;
+                visible-range(start, count) => { root.thumb-range(start, count); }
                 goto(i) => { root.goto-image(i); }
             }
 
@@ -589,7 +595,8 @@ export component ImageViewerWindow inherits Window {
                 if root.thumbs-pos == 1 && !root.zen && root.thumbs.length > 0: ThumbStrip {
                     thumbs: root.thumbs;
                     current-index: root.current-index;
-                    goto(i) => { root.goto-image(i); }
+                    visible-range(start, count) => { root.thumb-range(start, count); }
+                goto(i) => { root.goto-image(i); }
                 }
             }
 

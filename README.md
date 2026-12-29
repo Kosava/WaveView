@@ -29,7 +29,7 @@ Za prijavu greške pokreni `waveview --screenshot-region`, izaberi oblast, dodaj
 - **Sličice** dole ili levo (ili isključene), skroluju se do trenutne slike
 - **EXIF panel** (`I`), automatska rotacija po EXIF orijentaciji
 - **Anotacije**: pravougaonik, elipsa, strelica, olovka i **tekst** (klik → ukucaj → Enter, Esc otkazuje) — 6 boja, debljina 1–20, pregled uživo
-- **Crop** (`X`): povuci oblast, `Enter` primeni; **opoziv** `Ctrl+Z` (do 20 koraka, važi i za rotaciju/flip)
+- **Crop** (`X`): povuci oblast, `Enter` primeni; **opoziv** `Ctrl+Z` (do 20 koraka i 256 MiB istorije, uz najmanje jedan korak čak i za veće slike, važi i za rotaciju/flip)
 - **Rotacija / flip** (`[` `]` `H` `V`), **čuvanje kao…** (PNG/JPEG/WebP/BMP/TIFF)
 - **Preimenovanje** u programu (`F2`), **brisanje u korpu** (`Del`, može da se vrati)
 - **Nedavni fajlovi**, **slajdšou** (`S`), **kopiranje u klipbord** (`Ctrl+C`)
@@ -133,7 +133,7 @@ git clone https://github.com/Kosava/WaveView.git
 cd WaveView
 cargo build --release --locked
 ./target/release/waveview slika.jpg
-cargo test --locked   # 20 testova: dekoder, SVG, GIF, rotacija, kanali, sortiranje…
+cargo test --locked   # testovi za dekoder, SVG, GIF, rotacija, kanali, sortiranje…
 ```
 
 Arch paket: `makepkg -si` (koristi `Cargo.lock`, `--locked`).
@@ -167,8 +167,7 @@ ui/components.slint  tema, dugmad, sličice      ui/icons/*.svg   ikonice
 - Nema AVIF, HEIC, JPEG XL, RAW, PSD, DDS, multipage TIFF (samo prva strana).
 - Nema drag-and-drop fajlova u prozor; nema otpremanja na ImgBB.
 - HDR/EXR se prikazuju prostim clamp + gama (bez pravog tonemapiranja).
-- Sličice se prave za ceo folder u pozadini; za desetine hiljada slika traka dole nije
-  virtuelizovana (leva lista jeste).
+- Sličice se dekodiraju za vidljivi deo liste i okolne slike. Imena svih fajlova i dalje se učitavaju pri otvaranju foldera.
 - Prozor mora imati fokus da bi radile prečice (kao i u svakoj Slint aplikaciji).
 
 ## Licenca

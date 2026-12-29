@@ -14,15 +14,16 @@ Najviše smisla ima razvijati WaveView za korisnike koji često objašnjavaju ne
 
 - [ ] Ručno proveriti zaštitu izmena pri listanju, otvaranju drugog fajla i izlasku. Ponuditi čuvanje, odbacivanje i odustajanje. Posle greške pri upisu zadržati sliku i istoriju.
 - [ ] Testirati čuvanje kopije pa poništavanje izmene. Zvezdica mora da prati razliku u odnosu na sačuvanu verziju čak i posle 21 izmene.
-- [ ] U CI pokrenuti `cargo test --locked` i `cargo build --release --locked` na Linuxu. Proveriti i `waveview --version` iz paketa napravljenog sa `makepkg`.
+- [x] U CI pokrenuti `cargo test --locked` i `cargo build --release --locked` na Linuxu. Proveriti i `waveview --version` iz paketa napravljenog sa `makepkg`.
 - [ ] Proveriti ceo ekran i oblast na X11 i labwc-u, aktivni prozor na X11, dva monitora i različita skaliranja. Uporediti dimenzije PNG-a sa izborom i proveriti sadržaj klipborda.
 - [ ] Proveriti poreklo ikonica i dodati tekst MIT licence sa potvrđenim nosiocem prava.
 
 ## P1 — odziv i kompatibilnost
 
 - [ ] Izmeriti vreme do prve slike, kašnjenje pri listanju (medijana i p95) i vršnu memoriju za sva četiri programa na istoj mašini. Koristiti isti folder sa 1.000 JPEG-ova i ponoviti pet puta uz odvojene rezultate za hladan i zagrejan keš.
-- [ ] U folderu sa 10.000 slika učitavati prvo vidljive sličice. Otkazati posao pri promeni foldera i virtuelizovati donju traku.
-- [ ] Ograničiti istoriju po zauzetoj memoriji. Jedan RGBA snimak od 6000 × 4000 piksela zauzima oko 92 MiB, a 20 punih kopija oko 1,8 GiB.
+- [x] Virtuelizovati donju traku i dekodirati sličice u blizini vidljivog dela liste.
+- [ ] Izmeriti odziv i memoriju tokom skrolovanja kroz 10.000 fotografija.
+- [x] Ograničiti istoriju na 256 MiB i 20 koraka. Zadržati poslednji korak i kada sam prelazi limit.
 - [ ] Dodati snimanje preko XDG Desktop Portala za kompozitore bez wlr-screencopy. Proveriti odbijenu dozvolu i otkazivanje.
 
 ## P2 — sledeće funkcije

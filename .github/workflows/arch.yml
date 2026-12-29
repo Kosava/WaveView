@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm --needed git rust libgcc zenity ttf-dejavu fontconfig freetype2 libxkbcommon wayland libxcb libglvnd desktop-file-utils
+      - run: pacman -Syu --noconfirm --needed git rust libgcc zenity ttf-dejavu fontconfig freetype2 libxkbcommon wayland libxcb libglvnd desktop-file-utils xorg-server-xvfb xdotool mesa
       - uses: actions/checkout@v6
       - name: Build and test
         run: |
@@ -21,6 +21,27 @@ jobs:
           pacman -U --noconfirm waveview-[0-9]*.pkg.tar.zst
           waveview --version
           sha256sum waveview-[0-9]*.pkg.tar.zst > SHA256SUMS
+      - name: Exercise image navigation under X11
+        run: |
+          set -eu
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
+          export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
+          mkdir /tmp/photos
+          for i in $(seq 1 120); do cp waveview.svg "/tmp/photos/$i.svg"; done
+          sleep 1
+          waveview /tmp/photos/1.svg &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          window=$(timeout 30 xdotool search --sync --onlyvisible --name '1[.]svg.*WaveView' | head -1)
+          test -n "$window"
+          xdotool windowfocus "$window"
+          xdotool key End
+          timeout 15 xdotool search --sync --onlyvisible --name '120[.]svg.*WaveView'
+          xdotool key --delay 400 t Home
+          timeout 15 xdotool search --sync --onlyvisible --name '^1[.]svg.*WaveView'
+          xdotool key ctrl+q
+          timeout 10 tail --pid="$app" -f /dev/null
+          wait "$app"
       - uses: actions/upload-artifact@v6
         with:
           name: waveview-arch-x86_64

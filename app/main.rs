@@ -1,5 +1,6 @@
 mod annotate;
 mod loader;
+mod limits;
 mod ops;
 mod screenshot;
 mod settings;
@@ -16,7 +17,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -101,6 +101,32 @@ fn spawn_loader(resp_tx: mpsc::Sender<Response>) -> mpsc::Sender<Request> {
 //  Kontekst aplikacije
 // =====================================================================
 
+struct ThumbnailBatch {
+    gen: u64,
+    jobs: Vec<(usize, PathBuf)>,
+}
+
+// A single decoder switches to the latest viewport between images.
+fn thumbnail_worker(tx: mpsc::Sender<Response>) -> mpsc::Sender<ThumbnailBatch> {
+    let (send, recv) = mpsc::channel::<ThumbnailBatch>();
+    std::thread::spawn(move || {
+        while let Ok(mut batch) = recv.recv() {
+            loop {
+                for newer in recv.try_iter() {
+                    batch = newer;
+                }
+                let Some((index, path)) = batch.jobs.pop() else { break };
+                let thumb = loader::make_thumbnail(&path, 128);
+                if tx.send(Response::Thumb { gen: batch.gen, index, thumb }).is_err() {
+                    return;
+                }
+                wake();
+            }
+        }
+    });
+    send
+}
+
 struct Current {
     path: Option<PathBuf>,
     image: Arc<RgbaImage>,
@@ -148,7 +174,10 @@ struct Ctx {
     resp_tx: mpsc::Sender<Response>,
     resp_rx: mpsc::Receiver<Response>,
     thumbs: Rc<VecModel<ThumbItem>>,
-    thumb_gen: Arc<AtomicU64>,
+    thumb_gen: Cell<u64>,
+    thumb_tx: mpsc::Sender<ThumbnailBatch>,
+    viewport: Cell<(usize, usize)>,
+    loaded_range: Cell<(usize, usize)>,
     exif_model: Rc<VecModel<ExifRow>>,
     recent_model: Rc<VecModel<SharedString>>,
     anim_timer: Timer,
@@ -270,26 +299,36 @@ impl Ctx {
             .collect();
         self.thumbs.set_vec(items);
 
-        // Sličice se prave od trenutne slike prema krajevima.
-        let gen = self.thumb_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let mut order: Vec<usize> = (0..paths.len()).collect();
-        order.sort_by_key(|&i| (i as isize - cur as isize).abs());
-        let tx = self.resp_tx.clone();
-        let gen_flag = self.thumb_gen.clone();
-        std::thread::spawn(move || {
-            for i in order {
-                if gen_flag.load(Ordering::SeqCst) != gen {
-                    return; // otvoren je drugi folder
+        self.loaded_range.set((0, 0));
+        let (first, count) = self.viewport.get();
+        self.request_thumbs(first, count);
+    }
+
+    fn request_thumbs(&self, first: usize, count: usize) {
+        self.viewport.set((first, count));
+        let range = limits::thumbnail_range(first, count, self.thumbs.row_count());
+        let (start, end) = self.loaded_range.replace((range.start, range.end));
+        for i in start..end {
+            if !range.contains(&i) {
+                if let Some(mut row) = self.thumbs.row_data(i) {
+                    row.thumb = slint::Image::default();
+                    self.thumbs.set_row_data(i, row);
                 }
-                let thumb = loader::make_thumbnail(&paths[i], 128);
-                let _ = tx.send(Response::Thumb {
-                    gen,
-                    index: i,
-                    thumb,
-                });
-                wake();
             }
-        });
+        }
+        let state = self.state.borrow();
+        let mut jobs = Vec::new();
+        for i in range {
+            if self.thumbs.row_data(i).is_some_and(|row| row.thumb.size().width == 0) {
+                if let Some(path) = state.images.get(i) {
+                    jobs.push((i, path.clone()));
+                }
+            }
+        }
+        jobs.sort_by_key(|(i, _)| std::cmp::Reverse(i.abs_diff(first + count / 2)));
+        let gen = self.thumb_gen.get() + 1;
+        self.thumb_gen.set(gen);
+        let _ = self.thumb_tx.send(ThumbnailBatch { gen, jobs });
     }
 
     fn set_thumb_current(&self, idx: usize, value: bool) {
@@ -534,9 +573,8 @@ impl Ctx {
             let Some(c) = cur.as_mut() else { return };
             let old = std::mem::replace(&mut c.image, Arc::new(new));
             c.history.push(old);
-            if c.history.len() > 20 {
-                c.history.remove(0);
-            }
+            let keep = limits::history_limit(c.history.iter().rev().map(|img| img.as_raw().len()));
+            c.history.drain(..c.history.len() - keep);
         }
         if reset_view {
             if let Some(w) = self.win() {
@@ -875,14 +913,9 @@ impl Ctx {
             self.toast(&format!("Brisanje nije uspelo: {e}"));
             return;
         }
-        let idx = self.state.borrow().index;
         self.state.borrow_mut().remove_current();
         self.cache.borrow_mut().remove(&path);
-        if idx < self.thumbs.row_count() {
-            self.thumbs.remove(idx);
-        }
-        let new_idx = self.state.borrow().index;
-        self.set_thumb_current(new_idx, true);
+        self.rebuild_thumbs();
         self.toast(&format!("U korpi: {}", file_name_of(&path)));
         self.show_current();
     }
@@ -927,8 +960,11 @@ impl Ctx {
             s.replace_current(new_path.clone());
             s.index
         };
-        if let Some(d) = self.cache.borrow_mut().remove(&old) {
-            self.cache.borrow_mut().insert(new_path.clone(), d);
+        {
+            let mut cache = self.cache.borrow_mut();
+            if let Some(d) = cache.remove(&old) {
+                cache.insert(new_path.clone(), d);
+            }
         }
         if let Some(mut row) = self.thumbs.row_data(idx) {
             row.name = final_name.clone().into();
@@ -938,6 +974,8 @@ impl Ctx {
             c.path = Some(new_path);
         }
         self.refresh_status();
+        let (first, count) = self.viewport.get();
+        self.request_thumbs(first, count);
         self.toast(&format!("Preimenovano u {final_name}"));
     }
 
@@ -1088,7 +1126,7 @@ impl Ctx {
                     }
                 }
                 Response::Thumb { gen, index, thumb } => {
-                    if gen != self.thumb_gen.load(Ordering::SeqCst) {
+                    if gen != self.thumb_gen.get() {
                         continue;
                     }
                     if let (Some(t), Some(mut row)) = (thumb, self.thumbs.row_data(index)) {
@@ -1322,10 +1360,13 @@ fn main() -> Result<()> {
         prefetching: RefCell::new(HashSet::new()),
         cur: RefCell::new(None),
         req_tx,
+        thumb_tx: thumbnail_worker(resp_tx.clone()),
         resp_tx,
         resp_rx,
         thumbs: Rc::new(VecModel::default()),
-        thumb_gen: Arc::new(AtomicU64::new(0)),
+        thumb_gen: Cell::new(0),
+        viewport: Cell::new((0, 0)),
+        loaded_range: Cell::new((0, 0)),
         exif_model: Rc::new(VecModel::default()),
         recent_model: Rc::new(VecModel::default()),
         anim_timer: Timer::default(),
@@ -1358,6 +1399,7 @@ fn main() -> Result<()> {
             win.$setter(move |$($a),*| $body);
         }};
     }
+    on!(on_thumb_range, |c, first, count| c.request_thumbs(first.max(0) as usize, count.max(0) as usize));
     on!(on_open_file, |c| c.open_dialog());
     on!(on_open_recent, |c, i| {
         let p = c.settings.borrow().recent.get(i as usize).cloned();
